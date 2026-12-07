@@ -17,13 +17,34 @@
     return [...document.querySelectorAll('.feed-shared-update-v2, [data-urn^="urn:li:activity"], [data-id^="urn:li:activity"]')];
   }
 
+  // Solo se filtra el feed principal. Una publicación abierta directamente o desde una
+  // notificación (/feed/update/urn:li:activity:…) se respeta siempre, aunque sea antigua,
+  // de alguien que no sigues o un «le gusta esto».
+  const isMainFeed = () => /^\/feed\/?$/.test(location.pathname);
+  // Las notificaciones también pueden abrir el feed con la publicación destacada arriba:
+  // /feed/?highlightedUpdateUrns=urn:li:activity:123 → no ocultar esa publicación
+  function highlightedIds() {
+    const q = new URLSearchParams(location.search);
+    const raw = [q.get('highlightedUpdateUrns'), q.get('highlightedUpdateUrn')].filter(Boolean).join(',');
+    return raw.match(/\d{10,}/g) || [];
+  }
+  const isHighlighted = (post, ids) => ids.length > 0 && ids.some((id) => post.outerHTML.includes(id));
+
   KTA.sites.linkedin = {
     key: 'li',
     match: (h) => /(^|\.)linkedin\.com$/.test(h),
-    apply(s) {
-      if (!location.pathname.startsWith('/feed')) return;
-      for (const post of posts()) {
-        if (KTA.isHidden(post)) continue;
+    apply(s, { urlChanged }) {
+      if (!isMainFeed()) {
+        // Si se llega desde el feed sin recargar (SPA), devolver lo que se hubiera ocultado
+        if (urlChanged) KTA.unhideAll();
+        return;
+      }
+      const ids = highlightedIds();
+      const list = posts();
+      // La destacada va primera; si LinkedIn no deja el id en el DOM, se respeta la primera
+      const keep = ids.length ? (list.find((p) => isHighlighted(p, ids)) || list[0]) : null;
+      for (const post of list) {
+        if (post === keep || KTA.isHidden(post)) continue;
         const head = KTA.leafTexts(post, 40);
         if (!head.length) continue;
         const promoted = head.some((t) => PROMOTED.test(t));
